@@ -8,6 +8,7 @@ import {uploadMedia} from "../utils/helper.ts";
 import { NotificationRepository } from '../repositories/notification.repository.ts';
 import { NotificationType } from '../models/notifications.model.ts';
 import mongoose from 'mongoose';
+import { DEMO_MODE, findBlockedContent, socketMessages } from '../middleware/demoGuard.ts';
 
 
 export class WebSocketService {
@@ -35,7 +36,7 @@ export class WebSocketService {
         maxDisconnectionDuration: 2 * 60 * 1000, // 2 minutes
         skipMiddlewares: true,
       },
-      maxHttpBufferSize: 1e8, // 100 MB
+      maxHttpBufferSize: DEMO_MODE ? 1e6 : 1e8, // 1 MB in the public demo, 100 MB otherwise
     });
     this.userRepo = userRepo;
     this.conversationRepo = conversationRepo;
@@ -50,10 +51,31 @@ export class WebSocketService {
       console.log(`New socket connection: ${socket.id}`);
       
       // Middleware for authentication
-      socket.use(([event, ...args], next) => {
+      socket.use(async ([event, ...args], next) => {
         if (event === "authenticate") return next();
-        if (!this.getUserIdFromSocket(socket.id)) {
+        // getUserIdFromSocket is async; the old un-awaited check compared a Promise (always
+        // truthy), so unauthenticated sockets were never rejected.
+        let userId: string | null = null;
+        try {
+          userId = await this.getUserIdFromSocket(socket.id);
+        } catch {
+          userId = null;
+        }
+        if (!userId) {
           return next(new Error("Unauthorized"));
+        }
+        if (DEMO_MODE) {
+          if (event === "new_notification") {
+            // The web client raises these itself, so keep the event, but the sender is always
+            // the authenticated user; otherwise anyone could forge notifications "from" anyone.
+            const payload = args[0];
+            if (payload && typeof payload === "object") (payload as { senderId?: string }).senderId = userId;
+          }
+          if (event === "private_message" || event === "react_to_message" || event === "new_notification") {
+            if (!socketMessages.hit(userId)) return next(new Error("You're sending messages too fast for the demo."));
+            const reason = findBlockedContent(args[0]);
+            if (reason) return next(new Error(reason));
+          }
         }
         next();
       });

@@ -13,7 +13,8 @@ import swaggerUi from 'swagger-ui-express';
 import dotenv from 'dotenv';
 import http from 'http';
 import { fileURLToPath } from 'url';
-import errorHandler from './src/middleware/errorHandler.ts'; 
+import errorHandler from './src/middleware/errorHandler.ts';
+import { DEMO_MODE, demoGate, demoContentFilter } from './src/middleware/demoGuard.ts';
 
 import authRoutes from './src/routes/authentication/auth.routes.ts';
 import otpRoutes from './src/routes/authentication/otp.routes.ts';
@@ -72,9 +73,16 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET!;
+// CORS first, so even the demo gate's 403/429 replies carry CORS headers and the browser can read them.
+app.use(cors({ origin: process.env.CORS_URL ,credentials: true}));
+// Public-demo gate (no-op unless DEMO_MODE=true): rate limits and closed routes.
+app.use(demoGate);
 // IMPORTANT: Add webhook route BEFORE express.json() middleware
 app.use('/webhook/stripe', stripeWebhookRoutes);
-app.use(express.json({limit:"10mb"}));
+app.use(express.json({limit: DEMO_MODE ? "200kb" : "10mb"}));
+// Parse form bodies before the content filter too, or form-encoded posts would skip it.
+app.use(express.urlencoded({ extended: true, limit: DEMO_MODE ? "200kb" : "100kb" }));
+app.use(demoContentFilter);
 
 
 // Generate a token with a 1-hour expiration and user_id "TiTo-aggin93"
@@ -86,9 +94,11 @@ const generateStartupToken = () => {
 
 connectToDatabase()
   .then(() => {
-    server.listen(PORT, () => {
+    // HOST=127.0.0.1 keeps the API off the LAN when a tunnel or proxy fronts it.
+    server.listen(Number(PORT), process.env.HOST ?? "0.0.0.0", () => {
       console.log('Server is running on port:', PORT);
-      generateStartupToken();
+      // A 1000-hour token printed to logs is a standing credential; never in the public demo.
+      if (!DEMO_MODE) generateStartupToken();
     });
   })
   .catch(err => {
@@ -96,9 +106,7 @@ connectToDatabase()
   });
 
 // Middleware
-app.use(express.json());
-app.use(cors({ origin: process.env.CORS_URL ,credentials: true}));
-app.use(express.urlencoded({ extended: true }));
+// (json, cors and urlencoded are registered at the top, ahead of the demo guard.)
 
 
 // Cookie Parser Middleware
