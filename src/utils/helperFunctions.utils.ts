@@ -62,7 +62,8 @@ export const getUserIdFromToken = async (req: Request, res: Response): Promise<s
   
     return viewerId;
   } catch (error) {
-    res.status(500).json({ message: "Internal server error",success:false });
+    // A missing, malformed or expired token is the caller's problem, not a server error.
+    res.status(401).json({ message: "Unauthorized", success: false });
     return null;
   }
 };

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'url';
 import errorHandler from './src/middleware/errorHandler.ts';
 import { DEMO_MODE, demoGate, demoContentFilter } from './src/middleware/demoGuard.ts';
 
-import authRoutes from './src/routes/authentication/auth.routes.ts';
+import authRoutes, { googleSignupRouter } from './src/routes/authentication/auth.routes.ts';
 import otpRoutes from './src/routes/authentication/otp.routes.ts';
 import signupRoutes from './src/routes/authentication/signup.routes.ts';
 import forgetRoutes from './src/routes/authentication/forgetPassword.routes.ts';
@@ -170,7 +170,8 @@ app.use('/api/v1/user',
     myNetwork,
     privacySettingsRoutes,
     aboutUserRoutes,
-    peopleYouMayKnowRoutes,);
+    peopleYouMayKnowRoutes,
+    googleSignupRouter,);
 
 // Mount Jobs Routes
 app.use('/api/v1/jobs', 

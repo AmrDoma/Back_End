@@ -39,7 +39,7 @@ describe("demoGuard.isBlockedRoute", () => {
   it("closes account takeover and signup routes", () => {
     assert.equal(isBlockedRoute("PATCH", "/api/v1/user/update-password"), true);
     assert.equal(isBlockedRoute("PATCH", "/api/v1/user/update-email"), true);
-    assert.equal(isBlockedRoute("DELETE", "/api/v1/user/delete-account"), true);
+    assert.equal(isBlockedRoute("DELETE", "/api/v1/user/test-delete-account"), true);
     assert.equal(isBlockedRoute("POST", "/api/v1/user/signup/starter"), true);
     assert.equal(isBlockedRoute("POST", "/api/v1/admin/create-admin"), true);
   });
@@ -48,6 +48,14 @@ describe("demoGuard.isBlockedRoute", () => {
     assert.equal(isBlockedRoute("POST", "/api/v2/post/create-post"), false);
     assert.equal(isBlockedRoute("POST", "/auth/login"), false);
     assert.equal(isBlockedRoute("GET", "/api/v1/user/privacy-settings"), false);
+  });
+
+  it("opens Google sign-in, closing your own account, and admin moderation", () => {
+    assert.equal(isBlockedRoute("GET", "/auth/google"), false);
+    assert.equal(isBlockedRoute("GET", "/auth/google/callback"), false);
+    assert.equal(isBlockedRoute("POST", "/api/v1/user/google-signup/complete"), false);
+    assert.equal(isBlockedRoute("DELETE", "/api/v1/user/delete-account"), false);
+    assert.equal(isBlockedRoute("DELETE", "/api/v1/admin/users/someone"), false);
   });
 });
 
@@ -62,6 +70,11 @@ describe("demoGuard review fixes", () => {
     assert.notEqual(findBlockedContent({ media: { link: ["data:image/png;base64,AAAA"] } }), null);
     assert.notEqual(findBlockedContent({ logo: "A".repeat(600) }), null);
     assert.equal(findBlockedContent({ media: { link: [], media_type: "none" } }), null);
+  });
+
+  it("allows Google profile photos but not look-alike hosts", () => {
+    assert.equal(findBlockedContent({ profile_photo: "https://lh3.googleusercontent.com/a/abc=s96-c" }), null);
+    assert.notEqual(findBlockedContent({ profile_photo: "https://googleusercontent.com.evil.io/a" }), null);
   });
 
   it("catches bare domains, protocol-relative and script URLs", () => {

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import mongoose from "mongoose";
 import asyncHandler from "../../middleware/asyncHandler.ts";
 import { CustomError } from "../../utils/customError.utils.ts";
 import { JWT_CONFIG } from "../../../config/jwt.config.ts";
@@ -114,7 +115,8 @@ const googleCallback = asyncHandler(
     const userCheck = await userRepository.findByEmail(user.email);
 
     if (!userCheck?.bio?.location) {
-      return res.status(500).json({ message: "User not found" });
+      // A browser is navigating here, so send it back to the login page instead of JSON.
+      return res.redirect(`${process.env.FRONTEND_REDIRECT_URL}/login?google=failed`);
     }
 
     if (
@@ -139,6 +141,8 @@ const googleCallback = asyncHandler(
         .status(200)
         .redirect(`${process.env.FRONTEND_REDIRECT_URL}/feed`);
     } else {
+      // Only what the sign-up pages display. The password hash used to ride along here in a
+      // script-readable cookie; the finishing step is now an authenticated profile update.
       res.cookie(
         "linkup_user_data",
         JSON.stringify({
@@ -146,18 +150,25 @@ const googleCallback = asyncHandler(
           firstName: user.bio.first_name,
           lastName: user.bio.last_name,
           email: user.email.toLowerCase(),
-          password: user.password,
           isVerified: user.is_verified,
-          isAdmin: user.is_admin,
+          google: true,
       }),
         {
           httpOnly: false,
           maxAge: 3600000,
           sameSite: "lax",
-          secure: false,
+          secure: isProduction,
           domain: isProduction? process.env.DOMAIN: undefined,
         }
       );
+      // The sign-up pages call authenticated endpoints before the next full login.
+      res.cookie("linkup_user_id", user.user_id, {
+        maxAge: 3600000,
+        httpOnly: false,
+        sameSite: "none",
+        secure: true,
+        domain: isProduction? process.env.DOMAIN: undefined,
+      });
       return res.redirect(
         `${process.env.FRONTEND_REDIRECT_URL}/signup/location`
       );
@@ -193,4 +204,80 @@ const logout = asyncHandler(
   }
 );
 
-export { login, googleCallback, googleLogout, logout };
+/**
+ * Finishes a Google sign-up: the signed-in user sets their location and, optionally, a job or
+ * school. Only allowed while the account has no location yet, so it can't be used as a
+ * general profile editor, and it never touches email or password.
+ */
+const completeGoogleSignup = asyncHandler(
+  async (req: Request, res: Response): Promise<Response | void> => {
+    const user = req.user as any;
+    if (!user?.user_id) throw new CustomError("Unauthorized", 401, "UNAUTHORIZED");
+    if (user.bio?.location?.country_region) {
+      throw new CustomError("This account has already finished sign-up.", 409, "SIGNUP_ALREADY_DONE");
+    }
+    const { country, city, isStudent, jobTitle, school, schoolStartYear, schoolEndYear, is16OrAbove, birthDate, employeeType, recentCompany } = req.body ?? {};
+    const shortText = (v: unknown) => typeof v === "string" && v.trim().length > 0 && v.trim().length <= 100;
+    if (!shortText(country) || !shortText(city)) throw new CustomError("Country and city are required.", 400, "MISSING_LOCATION");
+    if (jobTitle !== undefined && jobTitle !== "" && !shortText(jobTitle)) throw new CustomError("Job title is too long.", 400, "INVALID_JOB_TITLE");
+    const optionalId = (v: unknown) => {
+      const id = typeof v === "object" && v !== null ? (v as any)._id : v;
+      if (id === undefined || id === null || id === "") return undefined;
+      if (!mongoose.isValidObjectId(id)) throw new CustomError("Invalid organization.", 400, "INVALID_ORGANIZATION");
+      return id as string;
+    };
+    const year = (v: unknown) => {
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1950 && n <= 2100 ? n : undefined;
+    };
+    if (is16OrAbove === false) throw new CustomError("You must be at least 16 years old to use LinkUp.", 400, "UNDER_16");
+    if (isStudent !== undefined && typeof isStudent !== "boolean") throw new CustomError("isStudent must be true or false.", 400, "INVALID_STUDENT");
+    let birth: Date | undefined;
+    if (birthDate !== undefined && birthDate !== null && birthDate !== "") {
+      birth = new Date(birthDate);
+      const age = (Date.now() - birth.getTime()) / (365.25 * 24 * 3600 * 1000);
+      if (Number.isNaN(age) || age > 120) throw new CustomError("Invalid birth date.", 400, "INVALID_BIRTH_DATE");
+      if (age < 16) throw new CustomError("You must be at least 16 years old to use LinkUp.", 400, "UNDER_16");
+    }
+    const schoolId = optionalId(school);
+    const companyId = optionalId(recentCompany);
+    for (const id of [schoolId, companyId]) {
+      if (id && !(await mongoose.connection.collection("organizations").findOne({ _id: new mongoose.Types.ObjectId(id) }, { projection: { _id: 1 } }))) {
+        throw new CustomError("Organization not found.", 400, "INVALID_ORGANIZATION");
+      }
+    }
+
+    const updated = await userRepository.update(
+      user.user_id,
+      user.bio?.first_name,
+      user.bio?.last_name,
+      user.email,
+      user.password, // unchanged; the repository writes it back as-is
+      country.trim(),
+      city.trim(),
+      isStudent === true,
+      shortText(jobTitle) ? jobTitle.trim() : undefined,
+      schoolId as any,
+      year(schoolStartYear),
+      year(schoolEndYear),
+      true,
+      birth,
+      typeof employeeType === "string" && employeeType.length <= 40 ? employeeType : undefined,
+      companyId as any
+    );
+    if (!updated) throw new CustomError("Failed to update user", 500);
+
+    res.cookie("linkup_user_id", updated.user_id, {
+      maxAge: 3600000, httpOnly: false, sameSite: "none", secure: true, domain: isProduction ? process.env.DOMAIN : undefined,
+    });
+    res.cookie("linkup_user_type", updated.is_admin ? "admin" : "user", {
+      maxAge: 3600000, httpOnly: false, sameSite: "none", secure: true, domain: isProduction ? process.env.DOMAIN : undefined,
+    });
+    return res.status(200).json({
+      message: "Sign-up complete",
+      user: { id: updated.user_id, email: updated.email, isVerified: true },
+    });
+  }
+);
+
+export { login, googleCallback, googleLogout, logout, completeGoogleSignup };

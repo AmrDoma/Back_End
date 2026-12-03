@@ -244,6 +244,8 @@ const usersSchema = new mongoose.Schema<usersInterface>({
         type: String,
         required: false,
         unique: true,
+        sparse: true, // most users have none; without sparse, only one of them could exist
+
         validate: {
             validator: function (v: string) {
                 return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
@@ -403,8 +405,10 @@ const usersSchema = new mongoose.Schema<usersInterface>({
           date: { type: Date },
         },
       ],
-      followers: [{ type: Schema.Types.ObjectId, ref: "users", unique: true }], // Reference to the user's ObjectId
-      following: [{ type: Schema.Types.ObjectId, ref: "users", unique: true }], // Reference to the user's ObjectId
+      // No unique: an array index with unique=true is unique across *documents*, so two users
+      // could never share a follower.
+      followers: [{ type: Schema.Types.ObjectId, ref: "users" }],
+      following: [{ type: Schema.Types.ObjectId, ref: "users" }],
       privacy_settings: {
         flag_account_status: { 
             type: String, 

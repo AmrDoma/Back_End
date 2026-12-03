@@ -9,8 +9,8 @@
  *  - user-authored text is length-capped, profanity-filtered, and may only link to
  *    an allowlist of hosts, so the shared feed can't be turned into a spam board.
  *
- * The demo database is in-memory and reset on a timer, so this only has to keep
- * abuse contained between resets.
+ * The public database is persistent; the shared guest account is wiped nightly
+ * (src/seed/cli.ts reset-visitor) and Amr's admin account moderates the rest.
  */
 import type { NextFunction, Request, Response } from "express";
 
@@ -22,7 +22,10 @@ const ALLOWED_LINK_HOSTS = (process.env.DEMO_ALLOWED_LINK_HOSTS ??
   "github.com,linkedin.com,www.linkedin.com,youtube.com,www.youtube.com,youtu.be,wikipedia.org,en.wikipedia.org")
   .split(",")
   .map((h) => h.trim().toLowerCase())
-  .filter(Boolean);
+  .filter(Boolean)
+  // Always allowed: the site's own host (seed avatars and company logos live there, and pickers
+  // send whole objects with those URLs) and Google's photo host (Google members' profile photos).
+  .concat([process.env.DOMAIN, "googleusercontent.com"].filter((h): h is string => Boolean(h)).map((h) => h.toLowerCase()));
 
 // Whole-word matches only, so ordinary words that contain these letters still pass.
 // Ambiguous words (names, places, everyday Arabic verbs) are deliberately left out. This is a
@@ -129,18 +132,18 @@ export function findBlockedContent(value: unknown, depth = 0): string | null {
 }
 
 // [method or "*", path regex] pairs that are closed in the demo.
+// Google sign-in and admin moderation (DELETE/PATCH /api/v1/admin/..., which check is_admin
+// themselves) are open: the database is persistent now and visitors get real accounts.
+// Closing your own account is open too; the controller refuses it for seeded @linkup.demo accounts.
 const BLOCKED_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ["*", /^\/auth\/google/],
   ["*", /^\/webhook\/stripe/],
-  ["*", /^\/api\/v1\/user\/(verify-email|signup\/|hash-password|send-otp|verify-otp|forget-password|reset-password|update-email|update-password|update-username|delete-account|test-delete-account)/],
+  ["*", /^\/api\/v1\/user\/(verify-email|signup\/|hash-password|send-otp|verify-otp|forget-password|reset-password|update-email|update-password|update-username|test-delete-account)/],
   ["*", /^\/api\/v1\/user\/subscription\/(checkout|cancel|resume)/],
   ["PUT", /^\/api\/v1\/user\/privacy-settings/],
   ["POST", /^\/api\/v1\/user\/profile\/(profile-picture|cover-photo|resume)/],
   ["PUT", /^\/api\/v1\/user\/profile\/(profile-picture|cover-photo|resume)/],
   ["DELETE", /^\/api\/v1\/user\/profile\/(profile-picture|cover-photo|resume)/],
   ["*", /^\/api\/v1\/admin\/create-admin/],
-  ["DELETE", /^\/api\/v1\/admin\//],
-  ["PATCH", /^\/api\/v1\/admin\//],
   ["*", /^\/api\/v1\/company\/(create-company-profile|delete-company-profile|make-admin|remove-admin)/],
 ];
 
@@ -206,7 +209,8 @@ export function demoGate(req: Request, res: Response, next: NextFunction): void 
     res.status(403).json({ message: "This action is turned off in the public demo." });
     return;
   }
-  if (req.path.toLowerCase().startsWith("/auth/login") && !loginRequests.hit(ip)) {
+  const p = req.path.toLowerCase();
+  if ((p.startsWith("/auth/login") || p === "/auth/google" || p === "/auth/google/callback") && !loginRequests.hit(ip)) {
     res.status(429).json({ message: "Too many sign-in attempts. Try again in a minute." });
     return;
   }

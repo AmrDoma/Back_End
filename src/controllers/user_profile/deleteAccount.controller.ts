@@ -11,14 +11,18 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response): P
     let userId = await getUserIdFromToken(req, res);
     if (!userId) return;
 
+    // Seeded accounts (the shared guest, the owner and the sample people) can't be closed.
+    const self = await userRepository.findByUserId(userId);
+    if (self?.email?.toLowerCase().endsWith('@linkup.demo')) {
+      throw new CustomError("Demo accounts can't be closed.", 403);
+    }
+
     // Delete the user account from the database.
     // This method should delete the user by their ID and return the deleted user data or a confirmation.
-    const deletedUser = await userRepository.deleteAccount(userId);
-    
-    res.status(200).json({
-      message: 'Account deleted successfully',
-      user: deletedUser,
-    });
+    await userRepository.deleteAccount(userId);
+
+    // No document in the reply: it carried the password hash and every private field.
+    res.status(200).json({ message: 'Account deleted successfully' });
   } catch (error) {
     // Return error message and appropriate status code.
     res.status((error as CustomError).statusCode || 400).json({

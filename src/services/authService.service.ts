@@ -9,6 +9,8 @@ import {
 } from "../services/googleAuth.service.ts";
 import { generateHashedPassword } from "../utils/helperFunctions.utils.ts";
 import { generateUniqueId } from "../utils/helperFunctions.utils.ts";
+import User from "../models/users.model.ts";
+import { connectNewMember } from "./newMember.service.ts";
 
 export class AuthService {
   private userRepo = new UserRepository();
@@ -54,32 +56,48 @@ export class AuthService {
         "GOOGLE_INFO_FETCH_FAILED"
       );
     }
-    console.log("Google user info:", googleUserInfo);
+    // Matching accounts by email is only safe when Google has verified that email.
+    if (!googleUserInfo.email || googleUserInfo.verified_email !== true) {
+      throw new CustomError("Your Google account's email is not verified.", 401, "GOOGLE_EMAIL_UNVERIFIED");
+    }
+    const email = googleUserInfo.email.toLowerCase();
     // Check if a user with the Google email exists in the DB.
-    let user = await this.userRepo.findByEmail(googleUserInfo.email);
+    let user = await this.userRepo.findByEmail(email);
+    // Seeded accounts and admins sign in with their password only, so a Google account can't
+    // take one over by matching its email.
+    if (user && (user.is_admin || email.endsWith("@linkup.demo"))) {
+      throw new CustomError("This account can't use Google sign-in.", 403, "GOOGLE_NOT_ALLOWED");
+    }
     if (user) {
       const token = tokenFunctionalities.createToken({
         time: "1h",
         userID: user.user_id,
       });
+      // updateOne, not save(): a full-document save re-validates fields this login doesn't touch.
+      await User.updateOne({ _id: user._id }, { $set: { is_verified: true } });
       user.is_verified = true;
-      await user.save();
       return { token, user };
     } else {
-      // If user doesn't exist, create a new record.
-      let user_id = await generateUniqueId(
-        googleUserInfo.given_name,
-        googleUserInfo.family_name
-      );
+      // If user doesn't exist, create a new record. Some Google accounts have no family name.
+      const [fallbackFirst, ...rest] = (googleUserInfo.name || email.split("@")[0]).trim().split(/\s+/);
+      const firstName = (googleUserInfo.given_name || fallbackFirst || "LinkUp").slice(0, 50);
+      const lastName = (googleUserInfo.family_name || rest.join(" ") || "Member").slice(0, 50);
+      let user_id = await generateUniqueId(firstName, lastName);
       user = await this.userRepo.createGoogleUser(
         user_id as unknown as string,
-        googleUserInfo.email.toLowerCase(),
-        googleUserInfo.given_name,
-        googleUserInfo.family_name,
+        email,
+        firstName,
+        lastName,
         generateHashedPassword() // Use a generated or placeholder password.
       );
+      const photo = typeof googleUserInfo.picture === "string" && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(googleUserInfo.picture)
+        ? googleUserInfo.picture
+        : undefined;
+      await User.updateOne({ _id: user._id }, { $set: { is_verified: true, ...(photo ? { profile_photo: photo } : {}) } });
       user.is_verified = true;
-      await user.save();
+      if (photo) user.profile_photo = photo;
+      // A new member's feed shouldn't be empty: connect them to Amr and a few seeded people.
+      await connectNewMember(user._id as any).catch((err) => console.error("Auto-connect failed:", err?.message));
       const token = tokenFunctionalities.createToken({
         time: "1h",
         userID: user.user_id,

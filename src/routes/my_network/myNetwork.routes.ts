@@ -1,10 +1,11 @@
 import express from "express";
 import * as connections  from "../../controllers/my_network/myNetwork.controller.ts";
+import { guestReach } from "../../middleware/guestReach.ts";
 
 const router = express.Router();
 
 // Route to follow a user
-router.post("/follow/:user_id", connections.followUser);
+router.post("/follow/:user_id", guestReach("user_id"), connections.followUser);
 
 // Route to unfollow a user
 router.delete("/unfollow/:user_id", connections.unfollowUser);
@@ -16,7 +17,7 @@ router.get("/my-network/network-manager/following", connections.getFollowingList
 router.get("/my-network/network-manager/followers", connections.getFollowersList);
 
 // Route to send a connection request
-router.post("/connect/:user_id", connections.sendConnectionRequest);
+router.post("/connect/:user_id", guestReach("user_id"), connections.sendConnectionRequest);
 
 // Route to get sent connection requests
 router.get("/my-network/invitation-manager/sent", connections.getSentConnections);

@@ -9,6 +9,7 @@ import { NotificationRepository } from '../repositories/notification.repository.
 import { NotificationType } from '../models/notifications.model.ts';
 import mongoose from 'mongoose';
 import { DEMO_MODE, findBlockedContent, socketMessages } from '../middleware/demoGuard.ts';
+import { guestMayReach, GUEST_REACH_MESSAGE } from '../middleware/guestReach.ts';
 
 
 export class WebSocketService {
@@ -275,7 +276,9 @@ export class WebSocketService {
       if (!senderId) throw new CustomError("Sender not authenticated", 401);
   
       const { to: receiverId, message, media } = data;
-      console.log("Received private message:", { senderId, receiverId, message });
+      if (!(await guestMayReach(senderId, receiverId))) throw new CustomError(GUEST_REACH_MESSAGE, 403);
+      // Never log message text: real members' private messages must not land in the server journal.
+      console.log("Received private message:", { senderId, receiverId });
       console.log("[DEBUG] Received payload:", {
         mediaExists: !!media,
         mediaLength: media?.length || 0

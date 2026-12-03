@@ -1,11 +1,12 @@
 import express from 'express';
 import * as messageController from '../../controllers/messaging/messaging.controller.ts';
 import { authorizeMessaging } from '../../middleware/authMiddleware.ts';
+import { guestReach } from '../../middleware/guestReach.ts';
 
 const router = express.Router();
 
 // Start a new conversation
-router.post('/conversations/start-conversation/:user2ID', authorizeMessaging, messageController.startConversation);
+router.post('/conversations/start-conversation/:user2ID', authorizeMessaging, guestReach('user2ID'), messageController.startConversation);
 
 // Check if a conversation exists between two users
 router.get('/conversations/check-conversation/:user2ID', authorizeMessaging, messageController.checkConversationExists);

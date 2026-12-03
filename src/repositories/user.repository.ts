@@ -297,15 +297,16 @@ export class UserRepository {
       // 3. Clean up job applications and saved jobs
       await this.cleanupUserJobs(userObjectId);
       
-      // 4. Clean up media files from cloud storage
-      await this.cleanupUserMedia(user);
-      
+      // 4. Clean up media files from cloud storage. A Google photo or a missing Cloudinary
+      // config must not stop someone from closing their account.
+      await this.cleanupUserMedia(user).catch((err) => console.error('Media cleanup failed:', err?.message));
+
       // 5. Clean up organization relationships
       await this.cleanupUserOrganizations(userObjectId);
 
-      // 6. Clean up user conversations
-      //await this.cleanupUserConversations(userObjectId);  --> TODO: Implement this method when conversations model is ready
-      
+      // 6. Clean up the user's conversations and notifications
+      await this.cleanupUserConversations(user.user_id);
+
       // 7. Delete the user account itself
       const deletedUser = await User.findOneAndDelete({ user_id: userId });
       
@@ -316,7 +317,18 @@ export class UserRepository {
     }
   }
 
-  // private async cleanupUserConversations(userId: mongoose.Types.ObjectId) {
+  /** Deletes every conversation the user is in (for both sides) and their notifications. */
+  private async cleanupUserConversations(userSlug: string) {
+    const db = mongoose.connection;
+    const convIds = (await db.collection('conversations')
+      .find({ $or: [{ user1_id: userSlug }, { user2_id: userSlug }] }, { projection: { _id: 1 } })
+      .toArray()).map((c) => c._id);
+    if (convIds.length) {
+      await db.collection('users').updateMany({ conversations: { $in: convIds } }, { $pull: { conversations: { $in: convIds } } } as any);
+      await db.collection('conversations').deleteMany({ _id: { $in: convIds } });
+    }
+    await db.collection('notifications').deleteMany({ $or: [{ recipient_id: userSlug }, { sender_id: userSlug }] });
+  }
 
 
   
